@@ -1,307 +1,49 @@
-# A.L.F.I.E — System Architecture
+# ALFIE architecture and data boundaries
 
-**Version**: 3.0 | **Date**: 2026-08-04
+This is the target design for the [twelve modules](implementation_plan.md). Verify the existing implementation before assigning work. The three dashboards represent three authorities, regardless of how the UI is packaged.
 
----
+## Ownership
 
-## 1. System Overview
+| Actor | Can do | Requires a separate decision |
+|---|---|---|
+| Platform operator | Maintain service inventory, reviewed templates, baseline safeguards, platform billing and health | Exceptional content access needs a purpose, client authorisation, expiry and audit. |
+| Agency or freelancer | Configure assigned clients, compare eligible services, test synthetic calls, quote prices and investigate failures | A partner cannot approve its own expanded access, redirect data or see real caller content by default. |
+| Client practice | Approve releases, manage staff, handle tasks, inspect decisions, pause service and replace partners | Staff assignments, access to private records and exports are independently scoped. |
 
-A.L.F.I.E (Automated Listening and Fluency Intelligence Engine) is a **multi-tenant, multi-niche** voice AI telephony platform. Each client (tenant) gets a fully configured, niche-specific voice agent — with its own phone number, system prompt, voice personality, and tool set — running on a shared platform core.
+## Configuration and release
 
-**Core Engine**: LiveKit Agents Python SDK (≥1.6)
-**Languages**: English, Urdu, Arabic (per-tenant configurable)
-**Active Niches**: Real Estate, Car Rental
-**Architecture**: Modular — new verticals plug in without touching core code
+A client brief identifies permitted purposes, professional boundaries, fields, recipients, processing locations, support locations, retention, notices, consent and handoff arrangements. Record each requirement's source, reviewer and review date.
 
-### Key Architectural Principles
+Check the complete route, including carrier, media, speech recognition, language model, synthesis, tools, analytics, logs, support and backups. Check alternatives independently. Remove ineligible options before comparing price, language accuracy and response time. Missing or conflicting evidence prevents use of the affected route.
 
-| Principle | How It's Applied |
-|:----------|:-----------------|
-| **Tenant isolation** | Every document carries `tenant_id`; queries are always scoped |
-| **Niche modularity** | Tools, prompts, and data collections are organized per-vertical |
-| **Dynamic tool loading** | Agent constructs its tool set at call start from `tool_registry` |
-| **Provider flexibility** | STT, LLM, TTS providers configurable per-tenant in `agent_configs` |
-| **Zero-downtime niche addition** | New vertical = new collections + tool implementations + registry entries |
+Version the prompt, model, voice, knowledge snapshot, destinations, schema, policy and tests together. Both API and UI edits produce reviewable changes. Only an approved release may receive production traffic. Recheck actual configuration against the approved record, including external integrations. Suspend unapproved changes and revalidate before rollback.
 
----
+## Runtime sequence
 
-## 2. High-Level Architecture
+1. Resolve the practice from a trusted number or authenticated session. Load the approved release and active permissions before connecting a processor. Provide the approved disclosure and decline path.
+2. Apply per-practice rules to live processing, storage, monitoring and onward delivery separately. Recording, saved transcripts and persistent caller memory start disabled. Keep chat handoff limited to authorised details.
+3. Treat speech, retrieved documents and tool outputs as untrusted inputs. A model can propose an action. Only the application may authorise it. Verify caller identity through an approved channel for private requests.
+4. Construct each outgoing message from the recipient's permitted fields. Filter before enqueueing. Repeat the check for retries, fallbacks and exports. Return only necessary results to the model.
+5. Use a stable operation ID for business writes. Confirm the authoritative record before speaking. Reconcile ambiguous responses and refer unresolved outcomes to staff.
+6. Wait for staff acceptance on handover. A failed transfer may create an authorised task with owner, deadline and escalation. Urgent calls use the practice's reviewed route. Never promise an unsaved task.
+7. Record the decision and usage without including raw content. Enforce retention per record, applicable holds, credential revocation and deletion after restore. Flag unconfirmed external erasure.
 
-```mermaid
-graph TB
-    subgraph "PSTN / Telephony"
-        Phone["📞 Caller (PSTN)"]
-    end
+## Logical records
 
-    subgraph "LiveKit Cloud (Free Tier)"
-        NativeNum["Native US Phone Number"]
-        Gateway["SIP Gateway"]
-        Dispatch["SIP Dispatch Rule"]
-        Room["LiveKit Room (alfie-call-{uuid})"]
-    end
+| Group | Required relationships |
+|---|---|
+| Identity | A person belongs to an organisation. A practice grants a partner limited capabilities for a defined period. Changing partners does not change the practice's identity. |
+| Policy | A provider record identifies service, endpoint, location, evidence and expiry. A policy version binds permitted purposes, fields and destinations to a practice. |
+| Release | A draft references a workflow, knowledge revision, providers and policy. Approval records the client approver, test results and effective version. |
+| Service | A session references its practice and release. Consent events, action results, handoff tasks, retries and delivery records reference that session. |
+| Accountability | A decision captures actor, purpose, action, destination, reason, time and outcome. Usage events reconcile to the applicable rate and billing period. Keep operational and caller records separate. |
 
-    subgraph "Docker: A.L.F.I.E Stack"
-        subgraph "agent-worker container"
-            Server["AgentServer"]
-            Session["AgentSession"]
-            
-            subgraph "Voice Pipeline"
-                VAD["Silero VAD (local ONNX)"]
-                STT["Deepgram Nova-3 STT (multilingual)"]
-                LLM["LLM via OpenRouter"]
-                TTS["Fish Audio TTS (s2.1-pro)"]
-            end
-            
-            subgraph "Agent Logic"
-                Agent["Agent (instructions + tools)"]
-                LangDetect["Language Detector"]
-                ToolSet["Real Estate Tools"]
-                CtxMgr["Chat Context Manager"]
-            end
-            
-            Telemetry["Telemetry & Metrics"]
-            DBClient["Motor (async MongoDB client)"]
-        end
+## Industry boundaries
 
-        subgraph "mongodb container"
-            MongoDB[("MongoDB 7.0")]
-            Collections["Collections:\n• calls\n• transcripts\n• properties\n• bookings\n• leads"]
-        end
-    end
+- **Legal** collects a preferred name, safe contact method, broad category and consultation window. Staff handle conflicts, case information, legal advice and representation.
+- **Medical and dental** manages approved administrative requests and confirmed appointments. The clinic owns urgent procedures, clinical decisions and individual insurance eligibility.
+- **Tax and accounting** schedules consultations and directs callers to the approved portal. Professionals handle returns, sensitive documents, individual advice and private account details.
 
-    subgraph "External APIs"
-        DeepgramAPI["Deepgram API"]
-        OpenRouterAPI["OpenRouter API"]
-        FishAudioAPI["Fish Audio API"]
-    end
+## Technology direction
 
-    subgraph "Admin Notification"
-        Webhook["Webhook Endpoint"]
-        AdminApp["Admin App / Mobile Notification"]
-    end
-
-    Phone -->|"Dial number"| NativeNum
-    NativeNum --> Gateway
-    Gateway --> Dispatch
-    Dispatch -->|"Create room + dispatch agent"| Room
-    Room <-->|"WebRTC Audio"| Session
-
-    Session --> VAD
-    VAD --> STT
-    STT --> LangDetect
-    LangDetect --> LLM
-    LLM --> TTS
-    TTS --> Session
-    
-    LLM <-->|"Tool calls"| ToolSet
-    ToolSet <-->|"CRUD"| DBClient
-    DBClient <--> MongoDB
-    
-    STT <-->|"WebSocket"| DeepgramAPI
-    LLM <-->|"HTTPS"| OpenRouterAPI
-    TTS <-->|"WebSocket"| FishAudioAPI
-    
-    ToolSet -->|"POST /notify"| Webhook
-    Webhook --> AdminApp
-```
-
----
-
-## 3. Voice Pipeline — Per-Turn Data Flow
-
-```
-Caller Audio → [Silero VAD] → Speech Segment
-                                    ↓
-                            [Deepgram Nova-3]
-                          (language="multi")
-                                    ↓
-                        Transcript + Language Code
-                                    ↓
-                     [Language-Aware Prompt Selection]
-                                    ↓
-                        [OpenRouter LLM (Llama 3.3)]
-                      system prompt + chat history
-                                    ↓
-                          ┌─────────┴─────────┐
-                          │                   │
-                    Direct Response      Tool Call
-                          │            (@function_tool)
-                          │                   │
-                          │           Execute + DB ops
-                          │                   │
-                          └─────────┬─────────┘
-                                    ↓
-                        [Fish Audio TTS (s2.1-pro)]
-                        (auto language detection)
-                                    ↓
-                          Audio Frames → Caller
-```
-
----
-
-## 4. Call Lifecycle
-
-```mermaid
-sequenceDiagram
-    participant Caller as 📞 Caller
-    participant LK as LiveKit Cloud
-    participant Agent as A.L.F.I.E
-    participant STT as Deepgram
-    participant LLM as OpenRouter
-    participant TTS as Fish Audio
-    participant DB as MongoDB
-
-    Caller->>LK: Dial native phone number
-    LK->>LK: SIP Dispatch → create Room
-    LK->>Agent: JobContext dispatched
-    Agent->>LK: ctx.connect()
-    Agent->>DB: Create call record (status: active)
-    Agent->>TTS: generate_reply("Greet caller")
-    TTS-->>Caller: "Hello! How can I help you today?"
-
-    loop Conversation Turn
-        Caller->>Agent: Speech audio
-        Agent->>Agent: VAD → end of turn
-        Agent->>STT: Audio segment
-        STT-->>Agent: Transcript + detected language
-        Agent->>Agent: Switch prompt language if needed
-        Agent->>LLM: [system prompt + history + transcript]
-
-        alt Tool Call: search_properties
-            LLM-->>Agent: search_properties(bedrooms=3, city="Islamabad")
-            Agent->>DB: Query properties collection
-            DB-->>Agent: Matching listings
-            Agent->>LLM: Tool result with property details
-            LLM-->>Agent: "I found two properties that match..."
-        else Tool Call: book_viewing
-            LLM-->>Agent: book_viewing(property_id, date, time)
-            Agent->>DB: Insert booking record
-            Agent->>Agent: POST webhook → admin notification
-            LLM-->>Agent: "Your viewing is booked for..."
-        end
-
-        Agent->>TTS: Response text
-        TTS-->>Caller: Synthesized speech
-        Agent->>DB: Append turn to transcript
-    end
-
-    Caller->>LK: Hang up
-    LK->>Agent: Room disconnected
-    Agent->>DB: Update call record (status: completed, duration)
-```
-
----
-
-## 5. Interruption (Barge-In) Flow
-
-```mermaid
-sequenceDiagram
-    participant Caller as 📞 Caller
-    participant VAD as Silero VAD
-    participant Session as AgentSession
-    participant TTS as TTS Playback
-
-    Note over TTS: Agent speaking: "The property at Bahria Town has—"
-    Caller->>VAD: [Interruption detected]
-    VAD->>Session: UserStartedSpeaking
-    Session->>TTS: ⚡ FLUSH audio buffer
-    TTS-->>TTS: Stop immediately
-    Note over Session: Switches to listening
-    Caller->>Session: "What about DHA instead?"
-    VAD->>Session: UserStoppedSpeaking (600ms silence)
-    Session->>Session: New turn → STT → LLM → TTS
-```
-
----
-
-## 6. Language Detection & Switching
-
-```mermaid
-flowchart LR
-    Audio["Caller Audio"] --> STT["Deepgram Nova-3\n(language=multi)"]
-    STT --> Detect{"Detected\nLanguage?"}
-    
-    Detect -->|"en"| EN["English System Prompt\n+ English TTS voice"]
-    Detect -->|"ur"| UR["Urdu System Prompt\n+ Urdu TTS voice"]
-    Detect -->|"ar"| AR["Arabic System Prompt\n+ Arabic TTS voice"]
-    
-    EN --> LLM["LLM (responds in detected language)"]
-    UR --> LLM
-    AR --> LLM
-    LLM --> TTS["Fish Audio s2.1-pro\n(auto language detection)"]
-```
-
-**Strategy**:
-- Deepgram Nova-3 with `language="multi"` auto-detects per utterance
-- System prompt instructs LLM to mirror the caller's language
-- Fish Audio s2.1-pro has built-in auto-detection (83 languages)
-- No manual language switching required
-
----
-
-## 7. Booking & Admin Notification Flow
-
-```mermaid
-sequenceDiagram
-    participant Agent as A.L.F.I.E
-    participant DB as MongoDB
-    participant Hook as Webhook
-    participant Admin as Admin App
-
-    Agent->>DB: Query available time slots
-    DB-->>Agent: Available: Tomorrow 2PM, 4PM
-    Agent-->>Agent: Tell caller available slots
-
-    Note over Agent: Caller chooses 2PM
-
-    Agent->>DB: Insert booking (property_id, date, 2PM)
-    Agent->>DB: Upsert lead (name, phone, email, interests)
-    Agent->>DB: Update call transcript
-    Agent->>Hook: POST /api/notifications/new-booking
-    Hook->>Admin: Push notification
-    Admin-->>Admin: "New viewing booked: 3BR in DHA Phase 5, Tomorrow 2:00 PM"
-    Agent-->>Agent: Confirm to caller
-```
-
----
-
-## 8. Docker Deployment Topology
-
-```mermaid
-graph LR
-    subgraph "Docker Host"
-        subgraph "alfie-agent"
-            PY["Python 3.11"]
-            AG["agent.py"]
-            MO["Motor Client"]
-        end
-        
-        subgraph "alfie-mongodb"
-            DB[("MongoDB 7.0")]
-            VOL["mongo_data volume"]
-        end
-        
-        MO -->|"mongodb://mongodb:27017"| DB
-        DB --> VOL
-    end
-    
-    AG <-->|"wss://"| LK["LiveKit Cloud"]
-    AG <-->|"wss://"| DG["Deepgram API"]
-    AG <-->|"https://"| OR["OpenRouter API"]
-    AG <-->|"wss://"| FA["Fish Audio API"]
-    AG -->|"POST"| WH["Admin Webhook"]
-```
-
----
-
-## 9. Technology Stack
-
-| Layer | Provider | Model / Config | Protocol |
-|:------|:---------|:---------------|:---------|
-| **Transport** | LiveKit Cloud | Native phone + WebRTC | WebRTC / SIP |
-| **VAD** | Silero | ONNX local model | Local inference |
-| **STT** | Deepgram | Nova-3 (multi-language) | WebSocket |
-| **LLM** | OpenRouter | llama-3.3-70b-instruct:free | HTTPS |
-| **TTS** | Fish Audio | s2.1-pro (auto-detect) | WebSocket |
-| **Database** | MongoDB | 7.0 (Docker) | TCP |
-| **Deployment** | Docker Compose | Multi-container | — |
+The proposal identifies FastAPI, Vue, LiveKit, WebRTC, SIP, PostgreSQL, Redis, ARQ, containerised services and monitored deployments. Keep provider choices configurable. Scope knowledge caches by practice, release and language. Preserve consent text, verified facts and tool outcomes through compression. Store credentials separately from templates and logs. Validate the actual stack during implementation.
